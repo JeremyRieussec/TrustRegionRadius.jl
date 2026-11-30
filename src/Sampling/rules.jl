@@ -113,10 +113,15 @@ end
 """
     batch_stats(prob, x, batch, g) -> SampleStats
 
-All four moments in one pass. Generic for any problem exposing per-observation
-scores; falls back to the gradient and objective variances alone otherwise, in
-which case the inner-product family is rejected at oracle construction rather than
-at the first iteration.
+The four second moments of a [`SampleStats`](@ref) on one batch. A
+[`ScoredProblem`](@ref) gets all four from its own method. Any other problem gets
+`σg²` from [`grad_variance`](@ref) and `σf²` from [`obj_variance`](@ref), with `ip²`
+and `orth²` left at zero, in which case the inner-product family is rejected at
+oracle construction rather than at the first iteration. On a [`FiniteSum`](@ref)
+each of those two calls sweeps the batch twice, once for the mean and once for the
+deviations, so a batch of `N` terms costs `2N` calls of `Gi!` and `2N` calls of `Fi`.
+
+Neither method reads `g`. Each forms the batch mean again from what it evaluates.
 """
 batch_stats(p::AbstractProblem, x, batch, g) =
     SampleStats(grad_variance(p, x, batch), obj_variance(p, x, batch), 0.0, 0.0)
@@ -131,8 +136,9 @@ The parallel/orthogonal split, exact rather than estimated separately: with `S` 
     orth² = (1/(N−1)) Σᵢ ‖Sᵢ − ĝ‖² − ip²/‖ĝ‖² ,
 
 so `σ_g² = ip²/‖ĝ‖² + orth²` holds to rounding and the tests are comparable on the
-same batch. `σf²` comes back on the same pass, so the caller need not traverse
-twice.
+same batch. `σg²`, `ip²` and `orth²` come from one `scores` call, and `ĝ` is the
+mean of its columns rather than the `g` passed in. `σf²` comes back in the same
+`SampleStats` but from a separate `loss_terms` call, through [`obj_variance`](@ref).
 """
 function batch_stats(p::ScoredProblem, x, batch, g)
     S = scores(p, x, batch); N = size(S, 2)

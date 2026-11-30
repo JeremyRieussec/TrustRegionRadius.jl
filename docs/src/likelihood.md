@@ -318,9 +318,10 @@ rule, and reports per-observation scores — meaning `GaussNewtonModel`, `BHHHMo
   small-residual to large-residual.
 
 [`gauss_newton_error`](@ref) is the counterpart of [`information_identity_error`](@ref):
-it measures the discarded `(1/N)Σ rₙ∇²rₙ` and reports it beside the RMS residual, which
-is what controls it. So the two outer-product models fail for different reasons — BHHH on
-*specification*, Gauss–Newton on *fit* — and both keep positive semidefiniteness, and
+it measures the discarded `(1/N)Σ rₙ∇²rₙ` and reports it beside the RMS residual. A
+large residual does not by itself make the discarded term large, because residuals that
+are noise largely cancel in the sum. A misfit the model cannot represent does not cancel,
+and the term grows with it. Both outer-product models keep positive semidefiniteness, and
 with it the inability to report negative curvature, after their justification has gone.
 
 ## API

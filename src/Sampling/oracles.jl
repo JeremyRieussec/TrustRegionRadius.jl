@@ -472,10 +472,17 @@ _record_full!(m::FiniteSumNLP, Ng::Int, Nf::Int) =
 
 Refresh the variance estimates from the current batch, at the current iterate.
 
-Takes the batch gradient `g` the solver has already computed instead of recomputing
-it: this previously evaluated the score matrix twice — once through `batch_grad!` and
-once inside `batch_stats`, which then ignored the `g` it was handed — on top of the
-solver's own gradient call.
+`σg²`, `ip²` and `orth²` come from [`batch_stats`](@ref) on the gradient batch, and so
+does `σf²` when the objective batch is the gradient batch, as it is whenever
+`N_g = N_f`. Otherwise `σf²` comes from [`obj_variance`](@ref) on the objective
+batch, and the value `batch_stats` formed on the gradient batch is discarded.
+
+`g` is the batch gradient the solver has already computed, but `batch_stats` does not
+read it. On a [`ScoredProblem`](@ref) it evaluates the score matrix once more, beyond
+the solver's own gradient call, and takes the mean from that. On a
+[`FiniteSum`](@ref), [`grad_variance`](@ref) forms the mean again through
+`batch_grad!` and then sweeps the batch a second time, so each term of the gradient
+batch has `Gi!` called twice here, on top of the solver's own call.
 """
 function update_variances!(m::SampledNLP, x::AbstractVector, g::AbstractVector)
     stt = batch_stats(m.prob, x, m.batch_g, g)

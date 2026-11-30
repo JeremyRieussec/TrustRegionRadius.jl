@@ -165,7 +165,7 @@
         @test g ≈ vec(sum(S; dims = 2)) ./ 10 rtol = 1e-12
     end
 
-    @testset "least squares: the Gauss-Newton gap tracks residual size" begin
+    @testset "least squares: the Gauss-Newton gap grows with the misfit" begin
         errs = Float64[]; res = Float64[]
         for mf in (0.0, 0.5, 2.0)
             p = exponential_fit(n_terms_model = 2, M = 600, noise = 0.02,
