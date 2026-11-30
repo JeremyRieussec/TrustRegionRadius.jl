@@ -215,8 +215,9 @@ requires, and [`InnerProductTest`](@ref) reaches the same guarantee at a smaller
 [`OrthogonalityTest`](@ref) caps the rotation, which the inner-product test alone does
 not; [`AugmentedInnerProduct`](@ref) applies both.
 
-[`batch_stats`](@ref) computes all four moments in one pass over the score matrix, and
-the identity above holds to rounding — so the tests are comparable on the same batch.
+[`batch_stats`](@ref) forms `σ_g²`, `ip²` and `orth²` from one evaluation of the score
+matrix, so the identity above holds to rounding and the tests are comparable on the
+same batch. The fourth moment, `σ_f²`, comes from a separate `loss_terms` call.
 
 ### Sequential estimation
 
