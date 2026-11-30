@@ -131,16 +131,24 @@ How much the Gauss–Newton approximation discards at `x`:
 
 ```julia
 (GN_err   = ‖JᵀJ/N − ∇²f‖ / ‖∇²f‖,
- residual = ‖r‖ / √N,          # the RMS residual, which controls the gap
+ residual = ‖r‖ / √N,          # the RMS residual
  rank_def = N < n)             # JᵀJ singular by construction when it is
 ```
 
 The counterpart of [`information_identity_error`](@ref) for the other
-outer-product model. The discarded term is `(1/N)Σ rₙ ∇²rₙ`, so `GN_err` should
-track `residual`: small at a well-fitting solution, `O(1)` when the model cannot
-fit the data. That is a different failure mode from BHHH's — it depends on the
-*fit*, not on the *specification* — and it is worth measuring rather than
-assuming, for the same reason.
+outer-product model. The discarded term is `(1/N)Σ rₙ ∇²rₙ`, the curvature of each
+residual function weighted by its residual, and residuals that are noise largely
+cancel in that sum. A large `residual` therefore does not by itself make `GN_err`
+large. Fitting two exponentials to `exponential_fit(n_terms_model = 2, misfit = 0.0)`
+with seeds 1 and 2, we measured a `residual` of up to 1.03 at `noise = 1.0` and a
+`GN_err` of at most 2.2e-3. We started from `x0 = [1.0, 0.4, 1.0, 1.5]`, because from
+`zeros(4)` the two terms stay equal and the fit stops at a saddle point.
+
+A misfit the model cannot represent does not cancel. One exponential fitted to
+`exponential_fit(n_terms_model = 1, seed = 1)` gives `GN_err` 0.0010, 0.0106, 0.045
+and 0.166 at `misfit` 0, 0.5, 1 and 2, so it grows with the misfit but stays near 1%
+at a misfit of 0.5. Either way it is worth measuring rather than assuming, for the
+same reason as the information identity.
 
 On a [`LinearRegression`](@ref) the residuals are standardised, so `residual` is
 in units of the error standard deviation, and `GN_err` is exactly zero.
