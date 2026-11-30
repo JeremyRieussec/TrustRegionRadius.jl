@@ -1,9 +1,12 @@
 # Outer-product Hessians and the problems that justify them.
 #
 # The testset that matters most is the information identity: it holds at the true
-# parameters of a correctly specified model and nowhere else, and everything BHHH
-# claims rests on it. It is checked as a rate, not a threshold — the error must
-# *decay like M^{-1/2}* at β* and must *not decay* away from it.
+# parameters of a correctly specified model, and everything BHHH claims rests on it.
+# It is checked as a rate, not a threshold. The error must *decay like M^{-1/2}* at
+# β* and must *not decay* at the displaced point β* + 1.5. β* is not the only point
+# where B_err is small, though. At β = 0 each score outer product of a logit or a
+# probit equals its per-observation Hessian, so B_err is exactly zero there whatever
+# the data.
 
 @testset "likelihood and outer-product Hessians" begin
 
@@ -35,7 +38,7 @@
         @test (gp .- g) ./ ε ≈ H[:, 1] rtol = 1e-4
     end
 
-    @testset "the information identity holds at β* and only there" begin
+    @testset "the information identity holds at β* and fails at β* + 1.5" begin
         K = 5
         Ms = [500, 2_000, 8_000, 32_000]
         at_true = Float64[]; at_wrong = Float64[]
