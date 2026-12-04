@@ -395,6 +395,7 @@ mutable struct TRCore{T, V <: AbstractVector{T}, R <: RadiusRule,
     paired_σ²::Float64
     paired_σ²op::Float64
     want_hnorm::Bool
+    want_steprec::Bool
 end
 
 """
@@ -434,6 +435,8 @@ function TRCore(nlp::AbstractNLPModel{T, V}, rule, model, subsolver,
     # the problem can supply it, so the estimate the rule did not use is auditable.
     # It costs one score matrix over the objective batch; see `paired_op_variance`.
     want_opvar  = want_paired && has_scores(underlying_problem(nlp))
+    # Only a rule that certifies over several iterations asks for every step.
+    want_steprec = nlp isa SampledNLP && needs_step_record(nlp.rule)
 
     retro     = needs_retrospective(rule_c)
     want_vec  = needs_eigenvector(sub_c)
@@ -460,7 +463,8 @@ function TRCore(nlp::AbstractNLPModel{T, V}, rule, model, subsolver,
         similar(x0), similar(x0), similar(x0), similar(x0), similar(x0),
         similar(x0), similar(x0), Hs_new, SubWorkspace(x0),
         rule_c, mod_c, sub_c, params, retro, want_curv, want_vec, sub_hs, Float64[],
-        xr, true_curvature, want_paired, want_opvar, NaN, NaN, NaN, hessian_norm)
+        xr, true_curvature, want_paired, want_opvar, NaN, NaN, NaN, hessian_norm,
+        want_steprec)
 end
 
 """
@@ -694,6 +698,11 @@ function _tr_step!(c::TRCore{T}, nlp, st::TRState{T}) where {T}
 
     crit_old = st.crit
     st.accepted = st.ρ >= p.η          # acceptance is decided by η alone
+
+    # A rule that certifies a decrease over several iterations needs the point and
+    # the outcome of each one, before the iterate moves. No rule asks by default, so
+    # the call is skipped on every run that does not use such a rule.
+    c.want_steprec && record_step!(nlp.rule, nlp, c.x, c.x_cand, st.accepted)
 
     if st.accepted
         copyto!(c.g_old, c.g)

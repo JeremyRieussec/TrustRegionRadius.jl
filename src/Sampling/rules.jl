@@ -242,6 +242,29 @@ the way [`SequentialEstimation`](@ref) carries the predicted reduction.
 record_paired!(::SamplingRule, ::Real, ::Real, ::Integer) = nothing
 
 """
+    needs_step_record(rule) -> Bool
+
+Whether the solver must call [`record_step!`](@ref) once per iteration. `false` by
+default, so no existing rule is touched by the call or pays for it.
+"""
+needs_step_record(::SamplingRule) = false
+
+"""
+    record_step!(rule, nlp, x, x_cand, accepted) -> nothing
+
+Hand the rule the iteration just taken, after the acceptance test and before the
+iterate moves: the oracle, the current point `x`, the trial point `x_cand` and
+whether the step was accepted. Called only when [`needs_step_record`](@ref) is
+`true`.
+
+[`record_paired!`](@ref) gives a summary of one step. A rule that certifies a
+decrease over **several** steps, as [`BlockSize`](@ref) does, needs the
+per-observation values at a point several iterations back, and the acceptance flag
+to know which point the run now holds; neither is in the summary.
+"""
+record_step!(::SamplingRule, nlp, x, x_cand, ::Bool) = nothing
+
+"""
     paired_variance_kind(rule) -> Symbol
 
 Which estimate of `Var(D_i)` the rule wants handed to [`record_paired!`](@ref),
@@ -959,6 +982,9 @@ paired_variance_kind(r::SmoothedSize)       = paired_variance_kind(r.rule)
 
 record_paired!(r::SmoothedSize, δ::Real, σ²::Real, N::Integer) =
     record_paired!(r.rule, δ, σ², N)
+needs_step_record(r::SmoothedSize) = needs_step_record(r.rule)
+record_step!(r::SmoothedSize, nlp, x, x_cand, accepted::Bool) =
+    record_step!(r.rule, nlp, x, x_cand, accepted)
 
 """
     _floor_at(r::SmoothedSize, k) -> Int
@@ -1003,5 +1029,218 @@ function reset_sampling_rule!(r::SmoothedSize)
     reset_sampling_rule!(r.rule)
     r.g_last = 0; r.g_k = -1; r.g_N = 0
     r.f_last = 0; r.f_k = -1; r.f_N = 0
+    return nothing
+end
+
+# -----------------------------------------------------------------------------
+# Constant-size blocks: the CMS and CMS-cum update functions
+# -----------------------------------------------------------------------------
+
+"""
+    BlockSize(rule::CertifiedDecrease; m_max, mode = :cms, N_floor = 1, N_incr = 0,
+              N_start = 8)
+
+Hold the sample size constant over **blocks** of iterations, and certify the decrease
+of each block as a whole: the update functions `CMS(m̄)` (`mode = :cms`) and
+`CMS-cum(m̄)` (`mode = :cms_cum`) of the thesis, chapter 5, section on sample size
+update functions, after Bastin, Cirillo & Toint (2006).
+
+# What a block is
+
+A block is a run of iterations drawn at one size `N`. Its **anchor** is the point the
+run holds when the block starts, and its decrease is
+
+```math
+\\hat\\delta_B = \\frac1N \\sum_{i \\in S} \\bigl(F_i(x_{\\rm anchor}) - F_i(x_{\\rm last} + s_{\\rm last})\\bigr) ,
+```
+
+the paired decrease from the anchor to the trial point of the block's last step,
+over the batch `S` of that step, with `σ̂_B²` the sample variance of the same
+differences. When the block ends, the next size is the certified one for the whole
+block, `⌈z² σ̂_B² / δ̂_B²⌉`, with the `z`, `N_min` and `growth` of `rule`, and the
+same growth on a block that did not decrease (`δ̂_B ≤ 0`). It is then raised to the
+floor `N_floor + k·N_incr` and capped by the population. The floor is applied only
+at the end of a block, so a long block is not cut short by it.
+
+The trial point of the last step, rather than the point held after it, is what
+makes a one-step block the bare rule: anchor `x_k`, end `x_k + s_k`, one batch, so
+`δ̂_B` and `σ̂_B²` are the statistic [`CertifiedDecrease`](@ref) reads. The
+decrease is cumulative because the thesis justifies the device by `μ̃_{k+m}` being
+larger than `μ̃_k`, which holds for a decrease accumulated over `m` steps and not, in
+general, for the decrease of the single step `k + m`.
+
+# How long a block lasts
+
+The threshold is the confidence radius of the objective at the point where the
+block's length is set,
+
+```math
+\\epsilon = z \\, \\hat\\sigma_f / \\sqrt{N} ,
+```
+
+with `σ̂_f² = Var_i F_i(x)` over the batch at that point, the variance the oracle
+already keeps. It is an unpaired variance and does not shrink near a solution: it
+measures the noise in `f̃` against which progress is judged.
+
+- `:cms`: when a block ends with decrease `δ̂_B > 0`, the next block lasts
+  `min(m_max, ⌈ε / δ̂_B⌉)` iterations, with `ε` taken at the last point of the
+  ending block; after a block that did not decrease, one iteration. The first block
+  lasts one iteration.
+- `:cms_cum`: a block lasts until its decrease reaches `ε`, taken at its anchor,
+  or for `m_max` iterations, whichever comes first.
+
+# Cost
+
+Under `scheme = :nested` or `:prefix` the batch does not change within a block, the
+anchor values are evaluated once, on the block's first step, and nothing is charged
+beyond what the iterations already pay. Under `scheme = :independent` the batch is
+redrawn every iteration, so the anchor is evaluated again on the batch in hand, and
+those `N` terms are charged to [`samples_used`](@ref) as objective work. `:cms`
+needs them only on the last step of a block, `:cms_cum` on every step.
+
+Requires a finite population, so that a batch is a vector of indices whose
+equality across iterations can be checked, and the empirical variance:
+`variance = :outer_product` on `rule` is rejected, since the block statistic is
+formed from per-observation differences.
+"""
+mutable struct BlockSize <: SamplingRule
+    rule::CertifiedDecrease
+    m_max::Int
+    mode::Symbol
+    N_floor::Int
+    N_incr::Int
+    N_start::Int
+    N::Int                       # size of the current block, 0 before the first
+    m::Int                       # :cms, the length of the current block
+    ℓ::Int                       # steps taken in the current block
+    ε::Float64                   # :cms_cum, the threshold set at the anchor
+    pending::Int                 # size of the next block, 0 while the block runs
+    x_anchor::Vector{Float64}
+    batch_anchor::Vector{Int}
+    v_anchor::Vector{Float64}
+    k_cached::Int
+    N_cached::Int
+    function BlockSize(rule::CertifiedDecrease; m_max::Int, mode::Symbol = :cms,
+                       N_floor::Int = 1, N_incr::Int = 0, N_start::Int = 8)
+        m_max >= 1 || throw(ArgumentError("BlockSize: need m_max ≥ 1, got $m_max"))
+        mode in (:cms, :cms_cum) || throw(ArgumentError(
+            "BlockSize: mode must be :cms or :cms_cum, got :$mode"))
+        N_floor > 0 || throw(ArgumentError("BlockSize: need N_floor > 0, got $N_floor"))
+        N_incr >= 0 || throw(ArgumentError("BlockSize: need N_incr ≥ 0, got $N_incr"))
+        N_start > 0 || throw(ArgumentError("BlockSize: need N_start > 0, got $N_start"))
+        rule.variance === :empirical || throw(ArgumentError(
+            "BlockSize: the block statistic is an empirical variance of paired " *
+            "differences; use CertifiedDecrease(variance = :empirical)"))
+        new(rule, m_max, mode, N_floor, N_incr, N_start, 0, 1, 0, NaN, 0,
+            Float64[], Int[], Float64[], -1, 0)
+    end
+end
+
+needs_paired(::BlockSize)               = true
+needs_step_record(::BlockSize)          = true
+couples_to_radius(::BlockSize)          = true
+requires_finite_population(::BlockSize) = true
+user_cap(r::BlockSize)                  = r.rule.N_max
+paired_variance_kind(::BlockSize)       = :empirical
+
+# The per-step statistic is passed down so that the wrapped rule stays in the state
+# it would be in on its own; its size is never read.
+record_paired!(r::BlockSize, δ::Real, σ²::Real, N::Integer) =
+    record_paired!(r.rule, δ, σ², N)
+
+@inline function _block_floor(r::BlockSize, k::Int)
+    (r.N_incr == 0 || k <= 0) && return r.N_floor
+    inc = widemul(r.N_incr, k)
+    return inc > typemax(Int) - r.N_floor ? typemax(Int) : r.N_floor + Int(inc)
+end
+
+function _block_size!(r::BlockSize, st::SamplingState)
+    st.k == r.k_cached && return r.N_cached
+    cap = sample_cap(r)
+    if r.N == 0                                   # the first block
+        r.N = min(r.N_start, cap)
+    elseif r.pending > 0                          # the block has ended
+        r.N = clamp(max(r.pending, min(_block_floor(r, st.k), cap)), 1, cap)
+        r.pending = 0
+    end
+    r.k_cached = st.k; r.N_cached = r.N
+    return r.N
+end
+
+grad_sample_size(r::BlockSize, st::SamplingState) = _block_size!(r, st)
+obj_sample_size(r::BlockSize, st::SamplingState)  = _block_size!(r, st)
+
+"The paired statistic from the anchor to `x_end` on the batch in hand."
+function _block_stats!(r::BlockSize, nlp, x_end)
+    b = nlp.batch_f
+    if b != r.batch_anchor
+        # The batch moved since the anchor was evaluated: evaluate it again on this
+        # one, and charge it, since it is work the bare rule would not do.
+        r.v_anchor = obs_objective(nlp.prob, r.x_anchor, b)
+        r.batch_anchor = copy(b)
+        nlp.samples_f += length(b)
+    end
+    v1 = obs_objective(nlp.prob, x_end, b)
+    N = length(v1)
+    N < 2 && return (NaN, NaN)
+    δ = 0.0
+    @inbounds for i in 1:N
+        δ += r.v_anchor[i] - v1[i]
+    end
+    δ /= N
+    σ² = 0.0
+    @inbounds for i in 1:N
+        d = r.v_anchor[i] - v1[i] - δ
+        σ² += d * d
+    end
+    return (δ, σ² / (N - 1))
+end
+
+"The certified size for a block with statistic `(δ, σ²)`, as the wrapped rule forms it."
+function _block_candidate(r::BlockSize, δ, σ²)
+    c = r.rule; cap = sample_cap(r)
+    (!isfinite(δ) || !isfinite(σ²) || δ <= 0) &&
+        return _sample_size(c.growth * r.N, c.N_min, cap)
+    return _sample_size(c.z^2 * max(σ², 0.0) / δ^2, c.N_min, cap)
+end
+
+_block_eps(r::BlockSize, nlp) = r.rule.z * sqrt(max(nlp.σf², 0.0) / max(r.N, 1))
+
+function record_step!(r::BlockSize, nlp, x, x_cand, accepted::Bool)
+    if r.ℓ == 0                                   # the block's first step
+        r.x_anchor = copy(x)
+        r.batch_anchor = copy(nlp.batch_f)
+        r.v_anchor = obs_objective(nlp.prob, x, nlp.batch_f)
+        r.mode === :cms_cum && (r.ε = _block_eps(r, nlp))
+    end
+    r.ℓ += 1
+    ends = false
+    δ = σ² = NaN
+    if r.mode === :cms
+        if r.ℓ >= r.m
+            δ, σ² = _block_stats!(r, nlp, x_cand)
+            ends = true
+        end
+    else
+        δ, σ² = _block_stats!(r, nlp, x_cand)
+        ends = (isfinite(δ) && δ >= r.ε) || r.ℓ >= r.m_max
+    end
+    if ends
+        r.pending = _block_candidate(r, δ, σ²)
+        if r.mode === :cms
+            ε = _block_eps(r, nlp)
+            r.m = (isfinite(δ) && δ > 0) ?
+                  clamp(ceil(Int, min(ε / δ, float(r.m_max))), 1, r.m_max) : 1
+        end
+        r.ℓ = 0
+    end
+    return nothing
+end
+
+function reset_sampling_rule!(r::BlockSize)
+    reset_sampling_rule!(r.rule)
+    r.N = 0; r.m = 1; r.ℓ = 0; r.ε = NaN; r.pending = 0
+    r.x_anchor = Float64[]; r.batch_anchor = Int[]; r.v_anchor = Float64[]
+    r.k_cached = -1; r.N_cached = 0
     return nothing
 end

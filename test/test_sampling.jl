@@ -196,7 +196,8 @@
                     ("Geometric",    () -> GeometricSample(N₀ = 8, rate = 1.1)),
                     ("Sequential",   () -> SequentialEstimation(N_min = 8)),
                     ("Certified",    () -> CertifiedDecrease(N_min = 8)),
-                    ("Smoothed",     () -> SmoothedSize(CertifiedDecrease(N_min = 8)))]
+                    ("Smoothed",     () -> SmoothedSize(CertifiedDecrease(N_min = 8))),
+                    ("Block",        () -> BlockSize(CertifiedDecrease(N_min = 8); m_max = 3))]
 
         # "Every" is checked rather than claimed: a sampling rule the package
         # exports and this list omits fails here.
