@@ -262,7 +262,8 @@ end
 
 What is needed to reproduce a campaign, beyond the parameters themselves: the
 Julia version, the package version and commit, whether the tree was dirty, a
-content hash of both `Project.toml` and `Manifest.toml`, and the master seed.
+content hash of the root `Project.toml` and `Manifest.toml` and of
+`benchmark/Manifest.toml`, and the master seed.
 
 Written into every `experiment_config.toml` automatically. A stochastic table
 whose seed is not recorded cannot be reproduced, only resampled, and a
@@ -281,6 +282,10 @@ function provenance(; seed = nothing)
         "git_dirty"       => dirty,
         "project_hash"    => _content_hash(joinpath(root, "Project.toml")),
         "manifest_hash"   => _content_hash(joinpath(root, "Manifest.toml")),
+        # The benchmark environment is the one active during a campaign, and its
+        # manifest was never hashed before: the root manifest alone cannot say which
+        # Plots or JLD2 drew and stored the results. Read, never written.
+        "manifest_benchmark_hash" => _content_hash(joinpath(root, "benchmark", "Manifest.toml")),
         "recorded_at"     => string(Dates.now()),
         "nthreads"        => Threads.nthreads(),
     )
