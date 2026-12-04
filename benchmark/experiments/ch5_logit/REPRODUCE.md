@@ -62,7 +62,7 @@ One experiment alone: replace `ch5_all()` by its function, e.g. `c3_schemes()` o
 `c8_coactivation(reduced = true)`. `ch5_all(only = ["C3", "C8"])` runs a subset.
 
 Each experiment writes a dated archive under `benchmark/results/exp_<timestamp>_ch5_<tag>[_reduced]/`
-with `config.toml`, the tables, the PDF figures, JLD2 traces per run and `.dat`
+with `experiment_config.toml`, the tables, the PDF figures, JLD2 traces per run and `.dat`
 files whose headers say what each column is.
 
 ## Checks run before any experiment
