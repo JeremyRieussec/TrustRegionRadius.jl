@@ -4,7 +4,8 @@
 # The reference arm (Naive(0.75, 2), Update N-emp, I/CRV, BHHH). The thesis says
 # "the solution" without saying which; both are drawn: x^, the minimiser of f over
 # the population, and beta*, the parameter that generated the data. They differ by
-# about 8.5e-3 on data seed 0, so the two curves part once the run is that close.
+# about 8.5e-3 on data seed 0 of the package's logit and by 0.58 on the thesis data,
+# so the two curves part once the run is that close.
 # N_k is the size drawn at iteration k, from point x_{k-1}; it is drawn against the
 # distance of that point.
 # =============================================================================
