@@ -25,6 +25,8 @@ docs/site/
 # archived campaigns are kept as records under benchmark/manifests/, where Pkg never
 # writes. The docs/ and notebooks/ manifests stay tracked.
 Manifest.toml
+# Version-specific manifests (Julia 1.11 and later), e.g. Manifest-v1.13.toml.
+Manifest-v*.toml
 !/docs/Manifest.toml
 !/notebooks/Manifest.toml
 

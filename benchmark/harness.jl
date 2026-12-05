@@ -126,7 +126,19 @@ struct SampleRecord
     paired_var_traj::Vector{Float64}
     samples_total::Int
     cap_hits::Int
+    # Added for the chapter 5 campaign. The outer-product estimate of the paired
+    # variance is the other half of the comparison its figure 15 draws, and the
+    # acceptance flag is what separates a rejected step from an accepted one with
+    # ρ < η1, which the activity flag alone cannot. Both are empty on a record built
+    # or archived before they existed.
+    paired_op_var_traj::Vector{Float64}
+    accepted_traj::Vector{Bool}
 end
+
+# The nine-field form every caller used before the last two fields existed, kept so
+# that none of them has to change.
+SampleRecord(Ng, Nf, σg², σf², tg, δ, σ², total::Integer, caps::Integer) =
+    SampleRecord(Ng, Nf, σg², σf², tg, δ, σ², total, caps, Float64[], Bool[])
 
 SampleRecord() = SampleRecord(Int[], Int[], Float64[], Float64[], Float64[],
                               Float64[], Float64[], 0, 0)
@@ -250,6 +262,12 @@ function RecordView(r::RunRecord)
         d[:true_grad_trajectory]        = r.sample.true_grad_traj
         d[:paired_decrease_trajectory]  = r.sample.paired_delta_traj
         d[:paired_variance_trajectory]  = r.sample.paired_var_traj
+        # Absent rather than empty when not recorded, as the solver itself attaches
+        # them, so that `haskey` answers the same question on a view as on a run.
+        isempty(r.sample.paired_op_var_traj) ||
+            (d[:paired_op_variance_trajectory] = r.sample.paired_op_var_traj)
+        isempty(r.sample.accepted_traj) ||
+            (d[:accepted_trajectory] = r.sample.accepted_traj)
     end
     return RecordView(d)
 end
@@ -272,7 +290,9 @@ function _sample_record(ss)
         get(ss, :paired_decrease_trajectory, Float64[]),
         get(ss, :paired_variance_trajectory, Float64[]),
         get(ss, :samples_total,   0),
-        get(ss, :sample_cap_hits, 0))
+        get(ss, :sample_cap_hits, 0),
+        get(ss, :paired_op_variance_trajectory, Float64[]),
+        collect(Bool, get(ss, :accepted_trajectory, Bool[])))
 end
 
 """
@@ -462,7 +482,9 @@ function save_record(a, rec::RunRecord)
         sample_paired_delta   = rec.sample === nothing ? Float64[] : rec.sample.paired_delta_traj,
         sample_paired_var     = rec.sample === nothing ? Float64[] : rec.sample.paired_var_traj,
         sample_total          = rec.sample === nothing ? 0 : rec.sample.samples_total,
-        sample_cap_hits       = rec.sample === nothing ? 0 : rec.sample.cap_hits)
+        sample_cap_hits       = rec.sample === nothing ? 0 : rec.sample.cap_hits,
+        sample_paired_op_var  = rec.sample === nothing ? Float64[] : rec.sample.paired_op_var_traj,
+        sample_accepted       = rec.sample === nothing ? Bool[] : rec.sample.accepted_traj)
 end
 
 """
@@ -519,7 +541,10 @@ function _sample_from_data(d::AbstractDict)
         get(d, "sample_paired_delta", Float64[]),
         get(d, "sample_paired_var",   Float64[]),
         get(d, "sample_total",    0),
-        get(d, "sample_cap_hits", 0))
+        get(d, "sample_cap_hits", 0),
+        # Absent from files written before these two keys existed.
+        get(d, "sample_paired_op_var", Float64[]),
+        collect(Bool, get(d, "sample_accepted", Bool[])))
 end
 
 """

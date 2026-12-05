@@ -132,6 +132,7 @@ without switching off the growth.
 | [`SequentialEstimation`](@ref) | `2z²σ_f²/(κ²·pred²)` | **yes**, through `pred` |
 | [`CertifiedDecrease`](@ref) | `z_p²σ̂_N²/δ̂_N²`, paired | **yes**, through the step |
 | [`SmoothedSize`](@ref) | the size the wrapped rule asks for, held within `[a·N_k, b·N_k]` and above a rising floor | as the wrapped rule does |
+| [`BlockSize`](@ref) | `z_p²σ̂_B²/δ̂_B²` over a block of iterations held at one size | **yes**, through the steps |
 
 ### Certifying the decrease instead of the gradient
 
@@ -194,6 +195,24 @@ forwarded.
 ```julia
 rule = SmoothedSize(CertifiedDecrease(p = 0.95, N_min = 10);
                     a = 0.75, b = 2.0, N_floor = 10, N_incr = 10)
+```
+
+### Holding the size over a block
+
+[`BlockSize`](@ref) is the other way to stop the size from swinging: it holds the size
+constant over a **block** of iterations and certifies the decrease of the block as a
+whole, from the point the block started at to the trial point of its last step, on the
+batch of that step. These are the `CMS(m̄)` and `CMS-cum(m̄)` update functions of
+Bastin, Cirillo and Toint. Under `mode = :cms` the next block lasts
+`min(m̄, ⌈ε/δ̂_B⌉)` iterations, and under `mode = :cms_cum` a block lasts until its
+decrease reaches `ε`, both with `ε = z σ̂_f/√N` the confidence radius of the objective.
+A one-step block is the bare rule. The rule needs the point and the outcome of every
+step, which the solver hands it through [`record_step!`](@ref) when
+[`needs_step_record`](@ref) is `true`, and no other rule asks for it.
+
+```julia
+rule = BlockSize(CertifiedDecrease(p = 0.95, N_min = 10);
+                 m_max = 5, mode = :cms_cum, N_floor = 10, N_incr = 10, N_start = 100)
 ```
 
 ### Why the inner-product tests are cheaper
@@ -378,6 +397,7 @@ GeometricSample
 SequentialEstimation
 CertifiedDecrease
 SmoothedSize
+BlockSize
 record_prediction!
 reset_sampling_rule!
 couples_to_radius
@@ -397,6 +417,8 @@ true_objective
 true_gradient
 needs_paired
 record_paired!
+needs_step_record
+record_step!
 paired_decrease_stats
 paired_variance_kind
 paired_op_variance

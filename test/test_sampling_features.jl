@@ -5,6 +5,8 @@
 #   SmoothedSize                      a·N_k ≤ N_{k+1} ≤ b·N_k and the rising floor, on a run
 #   CertifiedDecrease(variance = …)   the outer-product variance against sᵀB̃s − (g̃ᵀs)²
 #   FiniteSumNLP(scheme = …)          :independent, :nested and :prefix
+#   BlockSize                         CMS and CMS-cum: one-step blocks are the bare
+#                                     rule, sizes move only at block ends
 #
 # Several assertions come with a control, and the control is not optional. The
 # smoothing bound is only evidence if the bare rule leaves it; nesting is only
@@ -306,5 +308,81 @@
         @test r1.objective == r2.objective
         @test paired_variance_kind(CertifiedDecrease()) === :empirical
         @test !needs_scores(CertifiedDecrease())
+    end
+
+    @testset "BlockSize: construction and traits" begin
+        c = CertifiedDecrease(p = 0.95, N_min = 10)
+        @test_throws ArgumentError BlockSize(c; m_max = 0)
+        @test_throws ArgumentError BlockSize(c; m_max = 3, mode = :naive)
+        @test_throws ArgumentError BlockSize(c; m_max = 3, N_floor = 0)
+        @test_throws ArgumentError BlockSize(c; m_max = 3, N_incr = -1)
+        @test_throws ArgumentError BlockSize(CertifiedDecrease(variance = :outer_product);
+                                             m_max = 3)
+        r = BlockSize(c; m_max = 3)
+        @test needs_paired(r) && needs_step_record(r) && requires_finite_population(r)
+        # No existing rule asks for the per-step call, so none of them pays for it.
+        @test !needs_step_record(CertifiedDecrease())
+        @test !needs_step_record(SmoothedSize(CertifiedDecrease()))
+        @test needs_step_record(SmoothedSize(r))
+    end
+
+    @testset "BlockSize: a one-step block is the bare rule ($mode, $scheme)" for
+            mode in (:cms, :cms_cum), scheme in (:independent, :nested, :prefix)
+        # m_max = 1 ends every block after its only step, whose anchor is x_k and
+        # whose end is the trial point: the statistic CertifiedDecrease reads. The
+        # control is the bare rule itself, on the same seed.
+        bare  = run_with(CertifiedDecrease(p = 0.95, N_min = 10, N_start = 100);
+                         scheme = scheme)
+        block = run_with(BlockSize(CertifiedDecrease(p = 0.95, N_min = 10, N_start = 100);
+                                   m_max = 1, mode = mode, N_start = 100);
+                         scheme = scheme)
+        @test bare[1].Ng_hist == block[1].Ng_hist
+        @test bare[2].iter == block[2].iter
+        @test bare[2].solution == block[2].solution
+        @test samples_used(bare[1]).total == samples_used(block[1]).total
+    end
+
+    @testset "BlockSize: sizes move only at block ends ($mode)" for mode in (:cms, :cms_cum)
+        m_max = 4
+        rule = BlockSize(CertifiedDecrease(p = 0.95, N_min = 10, N_start = 100);
+                         m_max = m_max, mode = mode, N_floor = 10, N_incr = 10, N_start = 100)
+        # The block position after each iteration, read off the rule as the run goes.
+        ℓs = Int[]
+        nlp = FiniteSumNLP(prob, rule; x0 = zeros(prob.n), seed = 0, replace = false,
+                           N_init = 100, scheme = :nested)
+        st = tr_solve(nlp; rule = RGrad(), model = BHHHModel(), subsolver = SteihaugCG(),
+                      trace = true, callback = (n, s, t) -> (push!(ℓs, rule.ℓ); nothing),
+                      params = TRParams(max_iterations = 60, tol = 1e-8,
+                                        η = 0.01, η1 = 0.01, η2 = 0.8, Δ0 = 1.0))
+        Ns = nlp.Ng_hist
+        # The callback is not called on an iteration that ends the run by stagnation,
+        # so such a run has one position fewer than iterations.
+        @test length(ℓs) == st.iter - (st.status === :stalled)
+        @test all(0 .<= ℓs .< m_max)
+        # A change of size between iterations j and j + 1 is a block boundary.
+        changes = [j for j in 1:length(Ns) - 1 if Ns[j + 1] != Ns[j]]
+        @test !isempty(changes)
+        @test all(ℓs[j] == 0 for j in changes)
+        # And blocks longer than one step do occur, or the test would hold vacuously.
+        @test any(>(0), ℓs)
+        # The floor N_floor + k·N_incr holds at the start of every block.
+        @test all(Ns[j + 1] >= min(10 + 10 * (j + 1), M) for j in changes)
+        # A common batch within a block: nothing charged beyond the iterations.
+        @test samples_used(nlp).total == sum(nlp.Ng_hist) + sum(nlp.Nf_hist)
+    end
+
+    @testset "BlockSize: the anchor is charged when the batch moves" begin
+        # Under independent draws the anchor has to be evaluated again on each new
+        # batch, and that is work the bare rule does not do. The control is the
+        # nested run above, where the two counts agree.
+        rule = BlockSize(CertifiedDecrease(p = 0.95, N_min = 10, N_start = 100);
+                         m_max = 4, mode = :cms_cum, N_floor = 10, N_incr = 10,
+                         N_start = 100)
+        nlp, st = run_with(rule; scheme = :independent)
+        @test samples_used(nlp).total > sum(nlp.Ng_hist) + sum(nlp.Nf_hist)
+        # Reset leaves the rule as built, so a second solve is the first again.
+        nlp2, st2 = run_with(rule; scheme = :independent)
+        @test nlp2.Ng_hist == nlp.Ng_hist
+        @test st2.solution == st.solution
     end
 end

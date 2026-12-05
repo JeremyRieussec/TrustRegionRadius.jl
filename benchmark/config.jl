@@ -82,6 +82,8 @@ const SAMPLING_RULES = [
     ("Sequential(0.25)",    () -> SequentialEstimation(κ = 0.25, α = 0.05, N_min = 8)),
     ("Certified(0.9)",      () -> CertifiedDecrease(p = 0.9, N_min = 8)),
     ("Smoothed(Certified)", () -> SmoothedSize(CertifiedDecrease(p = 0.9, N_min = 8))),
+    ("CMS-cum(Certified,5)", () -> BlockSize(CertifiedDecrease(p = 0.9, N_min = 8);
+                                             m_max = 5, mode = :cms_cum)),
     ("FullBatch",           () -> FullBatch()),
 ]
 
