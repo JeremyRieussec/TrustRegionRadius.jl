@@ -132,6 +132,38 @@ sw_med(v) = (w = collect(Float64, filter(isfinite, v)); isempty(w) ? NaN : media
 # One instance
 # -----------------------------------------------------------------------------
 
+"""
+    sw_minimiser(prob) -> x̂
+
+The minimiser over the population, by the Newton iteration of `ch5_minimiser`, which
+stops at ‖∇f‖ < 1e-13. With a million individuals the rounding of the sums leaves
+‖∇f‖ near 1e-12 and the line search can no longer tell two values of f apart, so
+`ch5_minimiser` never stops (measured on `logit-M1e6`, 5 December 2026). Here the
+iteration also stops when the line search cuts a step while ‖∇f‖ < 1e-10: that is
+the rounding floor, five orders below anything the sweep compares a run to. The
+result is given to `ch5_run` through the cache of `ch5_minimiser`, and ‖∇f(x̂)‖ is
+recorded with the instance.
+"""
+function sw_minimiser(prob)
+    x = zeros(prob.n)
+    for it in 1:100
+        g = true_gradient(prob, x)
+        norm(g) < 1e-13 && break
+        d = -(Matrix(batch_hess(prob, x, 1:prob.M)) \ g)
+        t, f0 = 1.0, ch5_f(prob, x)
+        while ch5_f(prob, x .+ t .* d) > f0 + 1e-4 * t * dot(g, d)
+            t /= 2
+            t < 1e-12 && break
+        end
+        t < 1.0 && norm(g) < 1e-10 && break
+        t < 1e-12 && error("sw_minimiser: line search failed at Newton iteration $it")
+        x .+= t .* d
+        it == 100 && error("sw_minimiser: Newton did not converge in 100 iterations")
+    end
+    _CH5_MINIMISERS[objectid(prob)] = x
+    return x
+end
+
 "One line that says what the instance is, for the header of its data file."
 function sw_describe(inst, prob)
     J = hasproperty(prob, :J) ? "J = $(prob.J), " : ""
@@ -149,7 +181,7 @@ out: one that does not converge counts in every statistic.
 function sw_instance(arch, inst, seeds)
     name, model, what, call = inst
     prob = sw_make(inst)
-    xhat = ch5_minimiser(prob); bstar = β_true(prob)
+    xhat = sw_minimiser(prob); bstar = β_true(prob)
     x0 = zeros(prob.n)
     desc = sw_describe(inst, prob)
     id0 = information_identity_error(prob, x0).B_err
@@ -230,7 +262,9 @@ function sw_instance(arch, inst, seeds)
         "beta_star" => collect(bstar), "norm_beta_star" => norm(bstar),
         "x0" => "zeros(n)", "oracle_seeds" => collect(seeds),
         "data_hash" => string(hash((prob.X, prob.y)); base = 16),
-        "minimiser" => collect(xhat))
+        "minimiser" => collect(xhat),
+        "minimiser_grad_norm" => norm(true_gradient(prob, xhat)),
+        "git_commit" => _CH5_PROVENANCE_AT_START[arch.dir]["git_commit"])
     hasproperty(prob, :J) && (cfg["J"] = prob.J)
     arm(E) = Dict{String, Any}(
         "seed" => [x.oracle_seed for x in E], "iters" => [x.score.iters for x in E],
@@ -275,8 +309,8 @@ tables and the summary figures. The reduced version keeps one oracle seed.
 
 `resume` takes the directory of an archive of the sweep: the instances it already
 holds are not run again. Several processes can so share one archive, each with its
-own `only` and `report = false`, from one commit and a clean tree; the report is
-then made once. `only = String[]` creates the archive and runs nothing.
+own `only` and `report = false`, from a clean tree; each instance records the commit
+it ran at, and the report is then made once. `only = String[]` creates the archive and runs nothing.
 """
 function synthetic_sweep(; reduced::Bool = false, only = nothing, resume = nothing,
                          report::Bool = true)
@@ -304,10 +338,10 @@ function synthetic_sweep(; reduced::Bool = false, only = nothing, resume = nothi
         occursin("sweep_synthetic", arch.tag) || error("synthetic_sweep: not an archive of the sweep")
         reduced = endswith(arch.tag, "_reduced")
         seeds = reduced ? SW.seeds_reduced : SW.seeds
+        # An instance records the commit it ran at, which may be later than the archive's.
         prov = provenance(); cfg = arch.meta["config"]["provenance"]
-        (prov["git_commit"] == cfg["git_commit"] && !prov["git_dirty"] == !cfg["git_dirty"]) ||
-            error("synthetic_sweep: the archive was started at commit $(cfg["git_commit"]) " *
-                  "(dirty = $(cfg["git_dirty"])), not at the present state of the tree")
+        (cfg["git_dirty"] || !prov["git_dirty"]) ||
+            error("synthetic_sweep: the archive was started from a clean tree, and this one is not")
         _CH5_PROVENANCE_AT_START[arch.dir] = prov
     end
     println("archive: ", arch.dir); flush(stdout)
@@ -411,6 +445,7 @@ function sweep_report(arch)
         println(f, "# with sw_beta and sw_logit as defined in synthetic_sweep.jl. data_hash is Base.hash of")
         println(f, "# (X, y) under the Julia version of experiment_config.toml. The solver settings, the")
         println(f, "# commit and the manifest hashes are in experiment_config.toml.")
+        println(f, "# An instance with no git_commit of its own ran at the commit of experiment_config.toml.")
         TOML.print(f, Dict{String, Any}(s["name"] => s["cfg"] for s in S); sorted = true)
     end
 

@@ -79,6 +79,9 @@ julia +1.11.0 --project=benchmark -e "include(\"benchmark/experiments/synthetic_
   962 672 terms. Otherwise the sweep stops.
 - In every run, the active flag agrees with ‖s_k‖ = Δ_k and every sample size respects
   the Naive bound.
+- The minimiser over the population is Newton's, stopped at ‖∇f‖ < 1e-13 or, with a
+  million individuals, at the rounding floor near 1e-12 where the line search can no
+  longer tell two values of f apart. ‖∇f(x̂)‖ is recorded per instance.
 - No run is left out for not converging: convergence on the exact gradient is counted
   per instance. An instance that raises an error is named in the summary with its
   error, and has no row.
