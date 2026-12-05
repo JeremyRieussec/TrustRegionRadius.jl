@@ -293,8 +293,19 @@ end
 A dated archive under `benchmark/results/`, tagged `ch5_<tag>` and `_reduced` for
 the short version, so a reduced run never stands in for a campaign.
 """
-ch5_archive(tag::AbstractString; reduced::Bool) =
-    ExperimentArchive(tag = "ch5_" * tag * (reduced ? "_reduced" : ""))
+function ch5_archive(tag::AbstractString; reduced::Bool)
+    arch = ExperimentArchive(tag = "ch5_" * tag * (reduced ? "_reduced" : ""))
+    prov = provenance()
+    isempty(prov["git_commit"]) &&
+        error("ch5_archive: git gave no commit, and a data file without one cannot be traced")
+    _CH5_PROVENANCE_AT_START[arch.dir] = prov
+    return arch
+end
+
+# The provenance of each archive, taken once when it is created. The data files are
+# written hours later in a full campaign, and asking git again then can fail or see
+# another state: on 5 December 2026 the two C2 files came out with an empty commit.
+const _CH5_PROVENANCE_AT_START = Dict{String, Any}()
 
 "The `extra` table every configuration carries."
 function ch5_extra(; reduced::Bool, notes::Dict = Dict{String, Any}())
@@ -312,12 +323,12 @@ end
 
 Write the values a figure draws as a whitespace-separated table in `data/`, read by
 the defence visuals without recomputation. The header records where they come from:
-the archive, the commit and whether the tree was dirty, the Julia version, then the
-lines given. Columns may differ in length; a short column is padded with `NaN`.
+the archive, the commit and whether the tree was dirty when the archive was created,
+the Julia version, then the lines given. Columns may differ in length; a short column is padded with `NaN`.
 """
 function ch5_dat(arch, filename::AbstractString, header::Vector{String},
                  names::Vector{String}, columns::Vector)
-    prov = provenance()
+    prov = _CH5_PROVENANCE_AT_START[arch.dir]
     n = maximum(length, columns)
     path = joinpath(arch.data, filename)
     open(path, "w") do io
