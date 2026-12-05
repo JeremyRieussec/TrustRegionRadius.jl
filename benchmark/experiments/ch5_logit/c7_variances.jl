@@ -30,7 +30,8 @@ function c7_variances(; reduced::Bool = false)
                     reduced = reduced, seeds = seeds)
     foreach(e -> ch5_check_active(e.run), vcat(Eemp, Eop))
 
-    ratio(e) = (ss = e.run.stats.solver_specific;
+    # `local`: without it the closure would rebind the `ss` of the reference run below.
+    ratio(e) = (local ss = e.run.stats.solver_specific;
                 ss[:paired_op_variance_trajectory] ./ ss[:paired_variance_trajectory])
     io = IOBuffer()
     println(io, "C7, figure 15: OP approximation over empirical variance of the paired decrease\n")

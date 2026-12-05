@@ -17,6 +17,22 @@ the inner-product test is a special case of Update N-OP (C9).
 | `c9_inner_product.jl` | section 5.4 | N-OP with s = -ν g̃ against the inner-product test |
 | `predoc_task14b.jl` | none | the task 14b pilot, ported unchanged apart from its paths |
 
+## The instance
+
+The problem is the package's `MultinomialLogit` with `signal = 1`, for which
+‖β*‖ = 2.42, as in the task 14b pilot. The thesis does not give its generator. On the
+images of its figures 11 to 14 the distance to the solution starts at about 43 and
+the BHHH runs last 380 to 500 iterations, where the campaign's last 28 (median). The
+campaign therefore tests what section 5.3.2 states, on another instance, and does
+not reproduce the figures curve for curve.
+
+A probe outside the campaign (reference arm, data seed 0, oracle seeds 0 to 5, at most
+1000 iterations) with `signal = 18`, for which ‖β*‖ = 43.5, gives BHHH runs of 579 to
+621 iterations in which the sample reaches the population between iterations 233 and
+297 and the radius constraint stays active until an iteration between 572 and 615.
+With `signal = 1` the order is the reverse on 41 runs of 41 (C8). Which of the two
+comes first depends on the instance.
+
 ## Environment
 
 The campaign runs in the `benchmark` environment with Julia 1.11.0. Under Julia 1.13.4 the
@@ -87,3 +103,14 @@ compilation). The whole reduced campaign took 5 min 21 s.
 | check | C1 | C3 | C5 | C4 | C6 | C7 | C8 | C9 | C2 |
 |---|---|---|---|---|---|---|---|---|---|
 | 14.2 s | 76.4 s | 41.5 s | 11.1 s | 64.2 s | 2.0 s | 7.5 s | 26.6 s | 4.2 s | 48.4 s |
+
+The full campaign (41 runs per arm: data seed 0 with oracle seeds 0 to 30, then data
+seeds 1 to 10), measured on 4 and 5 December 2026 under Julia 1.11.0, in two launches:
+C1, C3, C5, C4 and C6 at commit `3eab1d1`, then C7, C8, C9 and C2 at commit `cc833c1`
+after a fix to the C7 figure. Runs are shared within a launch only, so the time of C7
+includes the 41 reference runs that C3 had made in the first launch.
+
+| C1 | C3 | C5 | C4 | C6 | C7 | C8 | C9 | C2 |
+|---|---|---|---|---|---|---|---|---|
+| 35 min 32 s | 67 min 46 s | 5.3 s | 50 min 38 s | 5.1 s | 21 min 18 s | 12 min 20 s | 7.4 s | 3 h 50 min 54 s |
+
