@@ -83,9 +83,20 @@ function c8_coactivation(; reduced::Bool = false)
                 extra = ch5_extra(reduced = reduced, notes = Dict(
                     "scheme" => "nested (I/CRV)", "data_seeds" => seeds.data,
                     "k_id_threshold" => "2 x the identity error at x^, over the population")))
-    E = ch5_sweep(lab, (prob, o) -> ch5_run(prob, ch5_naive(); scheme = :nested,
-                                            oracle_seed = o, label = lab, keep_batches = true);
-                  reduced = reduced, seeds = seeds)
+    # The identity error over each batch is taken as soon as the run ends and the batches
+    # are then dropped: on the thesis data a run keeps some 300 batches of the whole
+    # population, which ten runs could not all hold.
+    function run_with_batch_error(prob, o)
+        r = ch5_run(prob, ch5_naive(); scheme = :nested, oracle_seed = o, label = lab,
+                    keep_batches = true)
+        K = r.stats.iter
+        bbat = [k < K ? information_identity_error(prob, r.X[k + 1];
+                                                   batch = r.batches[k + 1]).B_err : NaN
+                for k in 0:K]
+        empty!(r.batches)
+        return merge(r, (bbat = bbat,))
+    end
+    E = ch5_sweep(lab, run_with_batch_error; reduced = reduced, seeds = seeds)
     foreach(e -> ch5_check_active(e.run), E)
 
     io = IOBuffer()
@@ -96,9 +107,7 @@ function c8_coactivation(; reduced::Bool = false)
     for e in E
         prob = ch5_problem(e.data_seed); K = e.score.iters
         bpop = [information_identity_error(prob, x).B_err for x in e.run.X]
-        bbat = [k < K ? information_identity_error(prob, e.run.X[k + 1];
-                                                   batch = e.run.batches[k + 1]).B_err : NaN
-                for k in 0:K]
+        bbat = e.run.bbat
         ev = c8_events(prob, e, bpop)
         push!(rows, (e = e, ev = ev, bpop = bpop, bbat = bbat))
         @printf(io, "%-8d %-8d %6d %6d %6d %6d %6d %6d %8d  %s\n", e.data_seed, e.oracle_seed,

@@ -54,12 +54,109 @@ with oracle seeds 0 to 30, and 10 further populations (data seeds 1 to 10, with 
 held at the value of data seed 0) under oracle seed 0. The reduced version keeps
 oracle seeds 0 and 1 and no further population; the experiments with many arms
 reduce further, to the reference seed alone, through `CH5_ONE_SEED`.
+
+On the `:L10` instance there is one population and a BHHH run takes some twenty times
+as many iterations: oracle seeds 0 to 9, and oracle seed 0 alone in the reduced version.
 """
-ch5_seeds(reduced::Bool) = reduced ? (oracle = 0:1, data = Int[]) :
-                                     (oracle = 0:30, data = collect(1:10))
+function ch5_seeds(reduced::Bool)
+    CH5_INSTANCE[] === :L10 &&
+        return reduced ? (oracle = 0:0, data = Int[]) : (oracle = 0:9, data = Int[])
+    return reduced ? (oracle = 0:1, data = Int[]) : (oracle = 0:30, data = collect(1:10))
+end
 
 "The reference seed alone, for the reduced version of an experiment with many arms."
 const CH5_ONE_SEED = (oracle = 0:0, data = Int[])
+
+# -----------------------------------------------------------------------------
+# The instance
+# -----------------------------------------------------------------------------
+
+"""
+    CH5_INSTANCE
+
+Which logit the campaign runs on, set by [`ch5_instance!`](@ref).
+
+- `:package`, the default: the package's `MultinomialLogit` with `signal = 1`, for
+  which ‖β*‖ = 2.42. BHHH runs last about 28 iterations.
+- `:L10`: the data of the thesis experiments, the first 100 000 rows of the file
+  `L10.csv` written in 2021 by `dataGenerator.ipynb`. β* is the Fibonacci sequence
+  modulo 100, (0, 1, 1, 2, 3, 5, 8, 13, 21, 34), of norm 43.24; the attributes are
+  standard normal, the noise is Gumbel, and the chosen alternative is stored first.
+  The file stays where it is: only its path and a hash of its content are recorded.
+  BHHH runs last several hundred iterations, so the cap is 1000 rather than 300, and
+  the seeds are oracle seeds 0 to 9 on this one population.
+"""
+const CH5_INSTANCE = Ref{Symbol}(:package)
+const _CH5_L10 = Ref{Any}(nothing)
+
+"The β* of the thesis data: the Fibonacci sequence modulo 100, as in its generator."
+function ch5_fibonacci(n::Int)
+    b = [0.0, 1.0]
+    for k in 3:n
+        push!(b, (b[k - 2] + b[k - 1]) % 100)
+    end
+    return b[1:n]
+end
+
+"""
+    ch5_instance!(:package)
+    ch5_instance!(:L10; path)
+
+Choose the instance and forget every cached problem, minimiser and run.
+"""
+function ch5_instance!(which::Symbol;
+                       path::Union{AbstractString, Nothing} = get(ENV, "CH5_L10_PATH", nothing))
+    which in (:package, :L10) || error("ch5_instance!: unknown instance $which")
+    if which === :L10
+        path !== nothing && isfile(path) ||
+            error("ch5_instance!: give the path of L10.csv, as `path` or in ENV[\"CH5_L10_PATH\"]")
+        _CH5_L10[] = (path = abspath(path), hash = _content_hash(path))
+    end
+    CH5_INSTANCE[] = which
+    empty!(_CH5_PROBLEMS); empty!(_CH5_MINIMISERS); empty!(_CH5_RUNS)
+    _CH5_PACKAGE_PROBLEM[] = nothing
+    return which
+end
+
+"The iteration cap of the instance. Neither value is in the thesis."
+ch5_kmax() = CH5_INSTANCE[] === :L10 ? 1000 : CH5.kmax
+
+"What a configuration and a data file record of the instance."
+function ch5_instance_record()
+    CH5_INSTANCE[] === :L10 || return Dict{String, Any}(
+        "name" => "package", "max_iterations" => ch5_kmax(),
+        "problem" => "MultinomialLogit(K = 10, M = 100_000, J = 5, seed = d, signal = 1), " *
+                     "not the data of the thesis figures")
+    return Dict{String, Any}(
+        "name" => "L10", "max_iterations" => ch5_kmax(),
+        "problem" => "the data of the thesis experiments: first 100 000 rows of L10.csv, " *
+                     "beta* = Fibonacci mod 100, chosen alternative first",
+        "file" => _CH5_L10[].path, "file_hash" => _CH5_L10[].hash)
+end
+
+"The instance in one line, for the header of a data file. The file by name and hash, not by path."
+function ch5_instance_line()
+    CH5_INSTANCE[] === :L10 || return "package MultinomialLogit, signal = 1 (||beta*|| = 2.42), " *
+                                      "not the data of the thesis figures"
+    return "thesis data, first $(CH5.M) rows of $(basename(_CH5_L10[].path)) (content hash " *
+           "$(_CH5_L10[].hash)), beta* = Fibonacci mod 100 (norm 43.24), at most $(ch5_kmax()) iterations"
+end
+
+"Read the first `M` rows of `L10.csv`: `J` alternatives of `K` attributes, the chosen one first."
+function ch5_read_L10(path::AbstractString; M::Int = CH5.M, J::Int = CH5.J, K::Int = CH5.P)
+    X = Array{Float64, 3}(undef, M, J, K)
+    open(path) do io
+        readline(io)                                   # the header x1, ..., x50
+        for i in 1:M
+            v = parse.(Float64, split(readline(io), ','))
+            length(v) == J * K || error("ch5_read_L10: row $i has $(length(v)) values")
+            for j in 1:J, k in 1:K
+                X[i, j, k] = v[(j - 1) * K + k]
+            end
+        end
+    end
+    return MultinomialLogit(X, ones(Int, M); β_star = ch5_fibonacci(K))
+end
 
 # -----------------------------------------------------------------------------
 # The problem and its minimiser
@@ -67,16 +164,33 @@ const CH5_ONE_SEED = (oracle = 0:0, data = Int[])
 
 const _CH5_PROBLEMS = Dict{Tuple{Int, Bool}, Any}()
 
+# Kept alive once built: the minimisers are cached by object identity.
+const _CH5_PACKAGE_PROBLEM = Ref{Any}(nothing)
+
+"The package's logit of data seed 0, whatever the instance: the reference check runs on it."
+function ch5_package_problem()
+    CH5_INSTANCE[] === :package && return ch5_problem(0)
+    _CH5_PACKAGE_PROBLEM[] === nothing &&
+        (_CH5_PACKAGE_PROBLEM[] = MultinomialLogit(K = CH5.P, M = CH5.M, J = CH5.J, seed = 0,
+                                                   signal = CH5.signal))
+    return _CH5_PACKAGE_PROBLEM[]
+end
+
 """
     ch5_problem(data_seed = 0) -> MultinomialLogit
 
-The synthetic logit. Data seed 0 is the population of the thesis. Any other data
-seed draws a new population **from the same β***, that of data seed 0, so that the
-robustness runs vary the population and nothing else: in `MultinomialLogit` the
-seed also draws β* when none is given.
+The logit of the instance. On `:package`, data seed 0 is the population of task 14b,
+and any other data seed draws a new population **from the same β***, that of data
+seed 0, so that the robustness runs vary the population and nothing else: in
+`MultinomialLogit` the seed also draws β* when none is given. On `:L10` there is one
+population, the thesis data, under data seed 0.
 """
 function ch5_problem(data_seed::Int = 0)
     get!(_CH5_PROBLEMS, (data_seed, false)) do
+        if CH5_INSTANCE[] === :L10
+            data_seed == 0 || error("ch5_problem: the L10 instance has one population")
+            return ch5_read_L10(_CH5_L10[].path)
+        end
         data_seed == 0 && return MultinomialLogit(K = CH5.P, M = CH5.M, J = CH5.J,
                                                   seed = 0, signal = CH5.signal)
         β0 = β_true(ch5_problem(0))
@@ -136,7 +250,7 @@ ch5_cms(m_max::Int; mode::Symbol = :cms) =
               N_floor = CH5.N_min, N_incr = CH5.N_incr, N_start = CH5.N0)
 
 "The trust-region parameters of section 5.3.2, with Δ₀ = 0.1‖g̃₀‖ on S₀."
-function ch5_params(prob; kmax::Int = CH5.kmax)
+function ch5_params(prob; kmax::Int = ch5_kmax())
     g0 = zeros(prob.n)
     batch_grad!(prob, zeros(prob.n), 1:CH5.N0, g0)
     return TRParams(max_iterations = kmax, tol = CH5.tol, η = CH5.η1, η1 = CH5.η1,
@@ -163,7 +277,7 @@ a `:stalled` exit the final point is appended from `stats.solution` and the cost
 from the oracle, and `stalled_append` says so.
 """
 function ch5_run(prob, rule; scheme::Symbol = :nested, model = BHHHModel(),
-                 oracle_seed::Int = 0, kmax::Int = CH5.kmax, label::AbstractString = "",
+                 oracle_seed::Int = 0, kmax::Int = ch5_kmax(), label::AbstractString = "",
                  keep_batches::Bool = false)
     xhat = ch5_minimiser(prob)
     nlp = FiniteSumNLP(prob, rule; x0 = zeros(prob.n), seed = oracle_seed,
@@ -239,11 +353,13 @@ end
     ch5_check_reference() -> run
 
 The reference arm of task 14b at the current commit: Naive(0.75, 2), nested, BHHH,
-data seed 0, oracle seed 0. It must give `first_order`, 26 iterations and 962 672
-terms; anything else is the first result, and the script stops.
+data seed 0, oracle seed 0, at most 300 iterations, on the package's logit whatever
+the instance. It must give `first_order`, 26 iterations and 962 672 terms; anything
+else is the first result, and the script stops.
 """
 function ch5_check_reference()
-    r = ch5_run(ch5_problem(0), ch5_naive(); scheme = :nested, label = "reference")
+    r = ch5_run(ch5_package_problem(), ch5_naive(); scheme = :nested, kmax = CH5.kmax,
+                label = "reference")
     tot = samples_used(r.nlp).total
     (r.stats.status === :first_order && r.stats.iter == 26 && tot == 962_672) ||
         error("check failed: the reference arm gave $(r.stats.status), $(r.stats.iter) " *
@@ -290,11 +406,13 @@ end
 """
     ch5_archive(tag; reduced) -> ExperimentArchive
 
-A dated archive under `benchmark/results/`, tagged `ch5_<tag>` and `_reduced` for
-the short version, so a reduced run never stands in for a campaign.
+A dated archive under `benchmark/results/`, tagged `ch5_<tag>`, or `ch5_L10_<tag>` on
+the thesis data, and `_reduced` for the short version, so a reduced run never stands
+in for a campaign nor one instance for the other.
 """
 function ch5_archive(tag::AbstractString; reduced::Bool)
-    arch = ExperimentArchive(tag = "ch5_" * tag * (reduced ? "_reduced" : ""))
+    inst = CH5_INSTANCE[] === :L10 ? "L10_" : ""
+    arch = ExperimentArchive(tag = "ch5_" * inst * tag * (reduced ? "_reduced" : ""))
     prov = provenance()
     isempty(prov["git_commit"]) &&
         error("ch5_archive: git gave no commit, and a data file without one cannot be traced")
@@ -311,8 +429,16 @@ const _CH5_PROVENANCE_AT_START = Dict{String, Any}()
 function ch5_extra(; reduced::Bool, notes::Dict = Dict{String, Any}())
     d = Dict{String, Any}("ch5" => Dict{String, Any}(string(k) => _toml_value(v)
                                                     for (k, v) in pairs(CH5)),
-                          "provenance_of_settings" => CH5_PROVENANCE,
+                          "provenance_of_settings" => copy(CH5_PROVENANCE),
+                          "instance" => ch5_instance_record(),
                           "reduced" => reduced)
+    if CH5_INSTANCE[] === :L10          # no signal, and its own cap
+        delete!(d["ch5"], "signal")
+        d["ch5"]["kmax"] = ch5_kmax()
+        delete!(d["provenance_of_settings"], "not_in_thesis_from_task14b")
+        d["provenance_of_settings"]["not_in_thesis"] =
+            "max_iterations = $(ch5_kmax()); tol = 1e-6 on the sampled gradient, from task 14b"
+    end
     isempty(notes) || (d["notes"] = Dict{String, Any}(string(k) => _toml_value(v)
                                                       for (k, v) in notes))
     return d
@@ -324,7 +450,7 @@ end
 Write the values a figure draws as a whitespace-separated table in `data/`, read by
 the defence visuals without recomputation. The header records where they come from:
 the archive, the commit and whether the tree was dirty when the archive was created,
-the Julia version, then the lines given. Columns may differ in length; a short column is padded with `NaN`.
+the Julia version, the instance, then the lines given. Columns may differ in length; a short column is padded with `NaN`.
 """
 function ch5_dat(arch, filename::AbstractString, header::Vector{String},
                  names::Vector{String}, columns::Vector)
@@ -335,6 +461,7 @@ function ch5_dat(arch, filename::AbstractString, header::Vector{String},
         println(io, "# ", filename, ", archive ", basename(arch.dir))
         println(io, "# TrustRegionRadius.jl commit ", prov["git_commit"],
                 ", git_dirty = ", prov["git_dirty"], ", Julia ", prov["julia_version"])
+        println(io, "# instance: ", ch5_instance_line())
         for h in header
             println(io, "# ", h)
         end

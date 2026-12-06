@@ -17,21 +17,31 @@ the inner-product test is a special case of Update N-OP (C9).
 | `c9_inner_product.jl` | section 5.4 | N-OP with s = -ν g̃ against the inner-product test |
 | `predoc_task14b.jl` | none | the task 14b pilot, ported unchanged apart from its paths |
 
-## The instance
+## The two instances
 
-The problem is the package's `MultinomialLogit` with `signal = 1`, for which
-‖β*‖ = 2.42, as in the task 14b pilot. The thesis does not give its generator. On the
-images of its figures 11 to 14 the distance to the solution starts at about 43 and
-the BHHH runs last 380 to 500 iterations, where the campaign's last 28 (median). The
-campaign therefore tests what section 5.3.2 states, on another instance, and does
-not reproduce the figures curve for curve.
+**The package's logit** (the default): `MultinomialLogit` with `signal = 1`, for which
+‖β*‖ = 2.42, as in the task 14b pilot. BHHH runs last 28 iterations (median). The whole
+campaign, C1 to C9, ran on it.
 
-A probe outside the campaign (reference arm, data seed 0, oracle seeds 0 to 5, at most
-1000 iterations) with `signal = 18`, for which ‖β*‖ = 43.5, gives BHHH runs of 579 to
-621 iterations in which the sample reaches the population between iterations 233 and
-297 and the radius constraint stays active until an iteration between 572 and 615.
-With `signal = 1` the order is the reverse on 41 runs of 41 (C8). Which of the two
-comes first depends on the instance.
+**The thesis data** (`ch5_instance!(:L10; path = ".../L10.csv")`): the first 100 000
+rows of `L10.csv`, written in 2021 by `dataGenerator.ipynb` for the thesis experiments.
+β* is the Fibonacci sequence modulo 100, of norm 43.24, the attributes are standard
+normal, the noise is Gumbel and the chosen alternative is stored first. The file is
+not in this repository: its name and a content hash go into every configuration and
+data file, and the archives are tagged `ch5_L10_<tag>`. On this instance the cap is
+1000 iterations and the seeds are oracle seeds 0 to 9 on the one population. The
+reference check still runs on the package's logit. C3, C5, C6 and C8 ran on it:
+
+```
+julia +1.11.0 --project=benchmark -e "include(\"benchmark/experiments/ch5_logit/load.jl\"); ch5_instance!(:L10; path = \"<...>/L10.csv\"); ch5_all(only = [\"C3\", \"C5\", \"C6\", \"C8\"])"
+```
+
+The two instances do not behave alike, and the difference is the distance from x0 = 0
+to the solution. On the package's logit the radius is freed before the sample reaches
+the population on 41 runs of 41 (C8). On the thesis data, under BHHH and I/CRV, the
+runs last 587.5 iterations (median of 10), the sample reaches the population first on
+9 runs of 10, near iteration 257, and the radius constraint stays active until an
+iteration near 580, as on figures 13b and 14 of the thesis.
 
 ## Environment
 
@@ -113,4 +123,8 @@ includes the 41 reference runs that C3 had made in the first launch.
 | C1 | C3 | C5 | C4 | C6 | C7 | C8 | C9 | C2 |
 |---|---|---|---|---|---|---|---|---|
 | 35 min 32 s | 67 min 46 s | 5.3 s | 50 min 38 s | 5.1 s | 21 min 18 s | 12 min 20 s | 7.4 s | 3 h 50 min 54 s |
+
+On the thesis data, 5 December 2026, commit `2fa37e0`, ten oracle seeds, while other
+runs shared the machine: C3 1 h 50 min 27 s, C5 4.4 s, C6 2.9 s, C8 2 h 33 min 16 s.
+The reduced version (one seed) took 534.7 s, 11.7 s, 2.7 s and 474.7 s.
 

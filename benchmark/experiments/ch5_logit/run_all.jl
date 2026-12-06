@@ -9,6 +9,10 @@
 #   julia --project=benchmark -e 'include("benchmark/experiments/ch5_logit/load.jl"); ch5_all()'
 #
 # One experiment alone: replace ch5_all() by its function, e.g. c3_schemes().
+#
+# On the data of the thesis experiments, which stay outside the repository:
+#
+#   julia --project=benchmark -e 'include("benchmark/experiments/ch5_logit/load.jl"); ch5_instance!(:L10; path = "<...>/L10.csv"); ch5_all(only = ["C3", "C5", "C6", "C8"])'
 # =============================================================================
 
 const CH5_EXPERIMENTS = [
@@ -21,10 +25,12 @@ const CH5_EXPERIMENTS = [
     ch5_all(; reduced = false, only = nothing)
 
 Check the constants and the reference arm, then run the experiments, each into its
-own archive. `only` takes a vector of names such as `["C3", "C8"]`. Prints the wall
+own archive, on the instance chosen by `ch5_instance!` (the package's logit unless
+told otherwise). The reference arm is always checked on the package's logit. `only` takes a vector of names such as `["C3", "C8"]`. Prints the wall
 time of each, which REPRODUCE.md records.
 """
 function ch5_all(; reduced::Bool = false, only = nothing)
+    println("instance: ", ch5_instance_line())
     c = ch5_check_constants()
     @printf("f(0) - log 5 = %.3e, z(0.95) = %.10f\n", c.f0_err, c.z)
     t = @elapsed r = ch5_check_reference()
