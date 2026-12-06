@@ -85,3 +85,12 @@ julia +1.11.0 --project=benchmark -e "include(\"benchmark/experiments/synthetic_
 - No run is left out for not converging: convergence on the exact gradient is counted
   per instance. An instance that raises an error is named in the summary with its
   error, and has no row.
+
+## Wall times
+
+Measured on 5 December 2026 under Julia 1.11.0, ten seeds per instance, four processes
+sharing the machine with another campaign, so these are upper bounds. Most instances
+with n = 10 and M up to 100 000 took 3 to 12 minutes (`logit-M1e4` 31 s, `logit-J20`
+25 min, `logit-n20` 20 min); those with a million individuals 21 to 66 minutes;
+`binary-n50` 14 min, `gauss-n50` 45 min, `probit-n50` 1 h 43 min and `logit-n50`
+3 h 10 min.
